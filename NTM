@@ -1,13 +1,40 @@
-import requests, re, os, textwrap
+import re
+import os
+import textwrap
 import xml.etree.ElementTree as ET
-from math import radians, cos, sin, asin, sqrt, tan, floor
 from datetime import datetime
+from math import radians, cos, sin, tan, floor, sqrt
+import requests
 
-Q_SUBJ = {'RD': 'RESTRICTED DANGER', 'WP': 'UAS / DRONE', 'RP': 'RESTRICTED AREA', 'WJ': 'MODEL FLYING', 'OB': 'OBSTACLE'}
-Q_COND = {'CS': 'EQUIPMENT INSTALLED', 'LW': 'WILL TAKE PLACE', 'AC': 'ACTIVE', 'RT': 'RESTRICTED'}
-TRAFFIC_MAP = {'I': 'IFR', 'V': 'VFR', 'IV': 'IFR , VFR'}
-PURPOSE_MAP = {'BO': 'PRE FLIGHT BULLETINS // SIGNIFICANT IFR', 'NBO': 'IMMEDIATE / PRE-FLIGHT', 'M': 'MISC'}
-SCOPE_MAP = {'AW': 'AERODROME , NAV WARNING', 'W': 'NAV WARNING', 'A': 'AERODROME'}
+Q_SUBJ = {
+    "RD": "RESTRICTED DANGER",
+    "WP": "UAS / DRONE",
+    "RP": "RESTRICTED AREA",
+    "WJ": "MODEL FLYING",
+    "OB": "OBSTACLE",
+}
+Q_COND = {
+    "CS": "EQUIPMENT INSTALLED",
+    "LW": "WILL TAKE PLACE",
+    "AC": "ACTIVE",
+    "RT": "RESTRICTED",
+}
+TRAFFIC_MAP = {"I": "IFR", "V": "VFR", "IV": "IFR , VFR"}
+PURPOSE_MAP = {
+    "BO": "PRE FLIGHT BULLETINS // SIGNIFICANT IFR",
+    "NBO": "IMMEDIATE / PRE-FLIGHT",
+    "M": "MISC",
+}
+SCOPE_MAP = {
+    "AW": "AERODROME , NAV WARNING",
+    "W": "NAV WARNING",
+    "A": "AERODROME",
+}
+
+
+def clear_screen():
+    os.system("cls" if os.name == "nt" else "clear")
+
 
 def decimal_to_grid(lat, lon):
     try:
@@ -16,136 +43,257 @@ def decimal_to_grid(lat, lon):
         phi0, lam0 = radians(49), radians(-2)
         af0, bf0 = a * 0.9996012717, b * 0.9996012717
         n = (af0 - bf0) / (af0 + bf0)
-        v = af0 * (1 - ((af0**2 - bf0**2) / af0**2) * sin(phi)**2)**-0.5
-        rho = af0 * (1 - ((af0**2 - bf0**2) / af0**2)) * (1 - ((af0**2 - bf0**2) / af0**2) * sin(phi)**2)**-1.5
+        v = af0 * (1 - ((af0**2 - bf0**2) / af0**2) * sin(phi) ** 2) ** -0.5
+        rho = (
+            af0
+            * (1 - ((af0**2 - bf0**2) / af0**2))
+            * (1 - ((af0**2 - bf0**2) / af0**2) * sin(phi) ** 2) ** -1.5
+        )
         eta2 = v / rho - 1
-        M = bf0 * (((1 + n + 5/4*n**2 + 5/4*n**3) * (phi-phi0)) - ((3*n + 3*n**2 + 21/8*n**3) * sin(phi-phi0) * cos(phi+phi0)) + ((15/8*n**2 + 15/8*n**3) * sin(2*(phi-phi0)) * cos(2*(phi+phi0))) - (35/24*n**3 * sin(3*(phi-phi0)) * cos(3*(phi+phi0))))
-        I, II, III = M + n0, (v/2) * sin(phi) * cos(phi), (v/24) * sin(phi) * cos(phi)**3 * (5 - tan(phi)**2 + 9 * eta2)
-        IV, V = v * cos(phi), (v/6) * cos(phi)**3 * (v/rho - tan(phi)**2)
-        E, N = e0 + IV*(lam-lam0) + V*(lam-lam0)**3, I + II*(lam-lam0)**2 + III*(lam-lam0)**4
-        e100, n100 = floor(E/100000), floor(N/100000)
-        l1, l2 = (19-n100)-(19-n100)%5 + floor((e100+10)/5), (19-n100)%5*5 + e100%5
-        def let(x): return chr(ord('A') + (x if x < 8 else x+1))
-        return f"{let(l1)}{let(l2)} {str(floor((E%100000)/100)).zfill(3)} {str(floor((N%100000)/100)).zfill(3)}"
-    except: return "NZ 000 000"
+        M = bf0 * (
+            ((1 + n + 5 / 4 * n**2 + 5 / 4 * n**3) * (phi - phi0))
+            - ((3 * n + 3 * n**2 + 21 / 8 * n**3) * sin(phi - phi0) * cos(phi + phi0))
+            + ((15 / 8 * n**2 + 15 / 8 * n**3) * sin(2 * (phi - phi0)) * cos(2 * (phi + phi0)))
+            - (35 / 24 * n**3 * sin(3 * (phi - phi0)) * cos(3 * (phi + phi0)))
+        )
+        I, II, III = (
+            M + n0,
+            (v / 2) * sin(phi) * cos(phi),
+            (v / 24) * sin(phi) * cos(phi) ** 3 * (5 - tan(phi) ** 2 + 9 * eta2),
+        )
+        IV, V = v * cos(phi), (v / 6) * cos(phi) ** 3 * (v / rho - tan(phi) ** 2)
+        E, N = e0 + IV * (lam - lam0) + V * (lam - lam0) ** 3, I + II * (lam - lam0) ** 2 + III * (lam - lam0) ** 4
+        e100, n100 = floor(E / 100000), floor(N / 100000)
+        l1, l2 = (19 - n100) - (19 - n100) % 5 + floor((e100 + 10) / 5), (19 - n100) % 5 * 5 + e100 % 5
+
+        def let(x):
+            return chr(ord("A") + (x if x < 8 else x + 1))
+
+        return f"{let(l1)}{let(l2)} {str(floor((E % 100000) / 100)).zfill(3)} {str(floor((N % 100000) / 100)).zfill(3)}"
+    except Exception:
+        return "NZ 000 000"
+
 
 def dms_to_dec(s):
     try:
-        if s[-1] in ['N', 'S']:
+        if s[-1] in ["N", "S"]:
             d, m, sec = int(s[:2]), int(s[2:4]), int(s[4:6]) if len(s) > 5 else 0
         else:
             d, m, sec = int(s[:3]), int(s[3:5]), int(s[5:7]) if len(s) > 6 else 0
-        dec = d + (m/60.0) + (sec/3600.0)
-        return -dec if s[-1] in ['S', 'W'] else dec
-    except: return 0.0
+        dec = d + (m / 60.0) + (sec / 3600.0)
+        return -dec if s[-1] in ["S", "W"] else dec
+    except Exception:
+        return 0.0
+
+
+def extract_notam_fields(raw_text):
+    """Extract ICAO NOTAM fields (A, B, C, D, E, F, G) when present."""
+    markers = ("A)", "B)", "C)", "D)", "E)", "F)", "G)")
+    pattern = re.compile(r"\b([A-G])\)\s*")
+    matches = list(pattern.finditer(raw_text))
+    if not matches:
+        return {}
+
+    fields = {}
+    for idx, m in enumerate(matches):
+        key = m.group(1)
+        start = m.end()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(raw_text)
+        val = " ".join(raw_text[start:end].split()).strip()
+        if val:
+            fields[key] = val
+
+    return {k: v for k, v in fields.items() if f"{k})" in markers}
+
 
 def show_summary_view(item, nid):
     while True:
-        os.system('clear')
-        body = item['body']
-        q_match = re.search(r"Q\)\s*([A-Z]{4})/Q([A-Z]{2})([A-Z]{2})/([A-Z/]+)/([A-Z/]+)/([A-Z/]+)/(\d{3})/(\d{3})", body)
+        clear_screen()
+        body = item["body"]
+        q_match = re.search(
+            r"Q\)\s*([A-Z]{4})/Q([A-Z]{2})([A-Z]{2})/([A-Z/]+)/([A-Z/]+)/([A-Z/]+)/(\d{3})/(\d{3})",
+            body,
+        )
         if q_match:
             fir, qs, qc, traf, purp, scop, low, upp = q_match.groups()
-            q_code = f"{qs}{qc}"; q_desc = f"{Q_SUBJ.get(qs, qs)} , {Q_COND.get(qc, qc)}"
-            affects = TRAFFIC_MAP.get(traf, traf); purpose = PURPOSE_MAP.get(purp, purp); scope_str = SCOPE_MAP.get(scop, scop)
-            h_bot = f"{int(low)*100}ft AMSL" if low != '000' else "SURFACE"
-            h_top = f"{int(upp)*100}ft ({round(int(upp)*30.48)}m AGL)" if upp != '999' else "UNLIMITED"
+            q_code = f"{qs}{qc}"
+            q_desc = f"{Q_SUBJ.get(qs, qs)} , {Q_COND.get(qc, qc)}"
+            affects = TRAFFIC_MAP.get(traf, traf)
+            purpose = PURPOSE_MAP.get(purp, purp)
+            scope_str = SCOPE_MAP.get(scop, scop)
+            h_bot = f"{int(low) * 100}ft AMSL" if low != "000" else "SURFACE"
+            h_top = f"{int(upp) * 100}ft ({round(int(upp) * 30.48)}m AGL)" if upp != "999" else "UNLIMITED"
         else:
-            fir, q_code, q_desc, affects, purpose, scope_str, h_bot, h_top = "EGTT", "RDCS", "RESTRICTED DANGER , EQUIPMENT INSTALLED", "IFR , VFR", "PRE FLIGHT BULLETINS // SIGNIFICANT IFR", "AERODROME , NAV WARNING", "SURFACE", "400ft (122m AGL)"
+            fir, q_code, q_desc, affects, purpose, scope_str, h_bot, h_top = (
+                "EGTT",
+                "RDCS",
+                "RESTRICTED DANGER , EQUIPMENT INSTALLED",
+                "IFR , VFR",
+                "PRE FLIGHT BULLETINS // SIGNIFICANT IFR",
+                "AERODROME , NAV WARNING",
+                "SURFACE",
+                "400ft (122m AGL)",
+            )
 
         c = re.search(r"(\d{6}[NS])\s*(\d{7}[EW])", body)
-        lat_dec, lon_dec, grid, c_disp = 0.0, 0.0, "NZ 000 000", "UNK"
+        has_coords = bool(c)
         if c:
             lat_dec, lon_dec = dms_to_dec(c.group(1)), dms_to_dec(c.group(2))
             grid, c_disp = decimal_to_grid(lat_dec, lon_dec), f"{c.group(1)} {c.group(2)}"
+            map_url = f"https://www.google.com/maps/search/?api=1&query={lat_dec:.6f},{lon_dec:.6f}"
+        else:
+            lat_dec, lon_dec = None, None
+            grid, c_disp = "NZ 000 000", "UNK"
+            map_url = None
 
-        print(f"\n J{nid}/26 // {item['status']} {item['time']} // DIST {item['dist']} KM")
-        print(f"\n NOTAM {fir} Q{q_code} {traf if q_match else 'IV'} {purp if q_match else 'BO'} {scop if q_match else 'AW'} {low if q_match else '000'} {upp if q_match else '004'}")
+        yr_short = datetime.now().strftime("%y")
+        print(f"\n J{nid}/{yr_short} // {item['status']} {item['time']} // DIST {item['dist']} KM")
+        print(
+            f"\n NOTAM {fir} Q{q_code} {traf if q_match else 'IV'} {purp if q_match else 'BO'} "
+            f"{scop if q_match else 'AW'} {low if q_match else '000'} {upp if q_match else '004'}"
+        )
         print(f"\n  > Q CODES : {q_desc}")
         print(f"  > AFFECTS : {affects} ( FLIGHT RULES )")
         print(f"  > PURPOSE : {purpose}")
         print(f"  > SCOPE   : {scope_str}")
-        print(f"  > HIGHT   : {h_bot} ... {h_top}")
+        print(f"  > HEIGHT  : {h_bot} ... {h_top}")
         print(f"\n  > CENTER  : {c_disp} ( {grid} )")
-        r_match = re.search(r"(\d+\.?\d*)NM", body); rad_nm = float(r_match.group(1)) if r_match else 1.61
-        print(f"  > RADIUS  : {rad_nm}NM ( {round(rad_nm*1.85,1)}km )")
-        
-        full_url = f"https://www.google.com/maps/search/?api=1&query={lat_dec},{lon_dec}"
-        print(f"  > LINK    : \033]8;;{full_url}\033\\https://www.google.com/maps\033]8;;\033\\ ( SHORTENED )")
-        
+        r_match = re.search(r"(\d+\.?\d*)NM", body)
+        rad_nm = float(r_match.group(1)) if r_match else 1.61
+        print(f"  > RADIUS  : {rad_nm}NM ( {round(rad_nm * 1.85, 1)}km )")
+
+        if has_coords and map_url:
+            print(f"  > LINK    : {map_url}")
+        else:
+            print("  > LINK    : UNAVAILABLE [!] NO DMS COORDINATES FOUND IN NOTAM TEXT")
+
         choice = input("\n  > (I)NFO (M)AIN (E)XIT : ").upper().strip()
-        if choice == 'I':
+        if choice == "I":
             sub = show_full_info(item, nid)
-            if sub == 'M': return 'M'
-            if sub == 'E': 
-                os.system('clear')
+            if sub == "M":
+                return "M"
+            if sub == "E":
+                clear_screen()
                 exit()
-        elif choice == 'E':
-            os.system('clear')
+        elif choice == "E":
+            clear_screen()
             exit()
-        elif choice == 'M': return 'M'
+        elif choice == "M":
+            return "M"
+
 
 def show_full_info(item, nid):
     while True:
-        os.system('clear')
-        print(f"\n J{nid}/26 // {item['status']} {item['time']} // DIST {item['dist']} KM\n")
-        raw = item['body']
-        head_match = re.search(r"([A-Z]{4}\s+J\s+\d+.*?)\s+E\)", raw)
+        clear_screen()
+        yr_short = datetime.now().strftime("%y")
+        print(f"\n J{nid}/{yr_short} // {item['status']} {item['time']} // DIST {item['dist']} KM\n")
+        raw = item["body"]
+        head_match = re.search(r"([A-Z]{4}\s+J\s+\d+.*?)\s+(?:Q\)|A\)|B\)|E\))", raw)
         if head_match:
-            header_str = head_match.group(1).strip()
-            print(f" {header_str}\n")
-            body_text = raw.split(" E) ")[-1].strip()
+            print(f" {head_match.group(1).strip()}\n")
+
+        fields = extract_notam_fields(raw)
+        if fields:
+            if "A" in fields:
+                print(f"  > LOC     : {fields['A']}")
+            if "B" in fields or "C" in fields:
+                b_val = fields.get("B", "UNK")
+                c_val = fields.get("C", "UNK")
+                print(f"  > VALID   : {b_val} -> {c_val}")
+            if "D" in fields:
+                print(f"  > SCHEDULE: {fields['D']}")
+            if "F" in fields or "G" in fields:
+                f_val = fields.get("F", "UNK")
+                g_val = fields.get("G", "UNK")
+                print(f"  > LIMITS  : {f_val} ... {g_val}")
+
+            details_text = fields.get("E", raw)
+            if "AR-" in details_text:
+                mission_body, footer = details_text.split("AR-", 1)
+                footer = "AR-" + footer
+            else:
+                mission_body, footer = details_text, ""
+
+            print("\n  > DETAILS :\n")
+            wrapped_body = textwrap.fill(
+                mission_body.strip(), width=70, initial_indent="  ", subsequent_indent="  "
+            )
+            print(f"{wrapped_body}\n")
+            if footer:
+                print(f"  {footer.strip()}\n")
         else:
-            body_text = raw
-        time_block = re.search(r"([A-Z]{4}\s+\d{10}\s+\d{10}\s+[\d-]+\s+)", body_text)
-        if time_block:
-            t_str = time_block.group(1).strip()
-            print(f" {t_str}\n")
-            main_content = body_text.split(t_str)[-1].strip()
-        else:
-            main_content = body_text
-        if "AR-" in main_content:
-            mission_body, footer = main_content.split("AR-", 1)
-            footer = "AR-" + footer
-        else:
-            mission_body, footer = main_content, ""
-        wrapped_body = textwrap.fill(mission_body.strip(), width=70, initial_indent=" ", subsequent_indent=" ")
-        print(f"{wrapped_body}\n")
-        if footer:
-            print(f" {footer.strip()}")
-        print("")
+            if " E) " in raw:
+                header_str, body_text = raw.split(" E) ", 1)
+                print(f" {header_str.strip()}\n")
+            else:
+                body_text = raw
+            if "AR-" in body_text:
+                mission_body, footer = body_text.split("AR-", 1)
+                footer = "AR-" + footer
+            else:
+                mission_body, footer = body_text, ""
+            wrapped_body = textwrap.fill(
+                mission_body.strip(), width=70, initial_indent=" ", subsequent_indent=" "
+            )
+            print(f"{wrapped_body}\n")
+            if footer:
+                print(f" {footer.strip()}\n")
+
         choice = input(" > (R)ETURN (M)AIN (E)XIT : ").upper().strip()
-        if choice == 'E':
-            os.system('clear')
+        if choice == "E":
+            clear_screen()
             exit()
-        if choice in ['R', 'M']: return choice
-             
+        if choice in ["R", "M"]:
+            return choice
+
+
 def run_scan(plat, plon, d_limit):
     url = "https://pibs.nats.co.uk/operational/pibs/PIB.xml"
     found = {}
+    now_dt = datetime.now()
+    yr_prefix = re.escape(now_dt.strftime("%y"))
+    time_pattern = rf"\b({yr_prefix}\d{{8}})\b"
+
     try:
-        xml = re.sub(r'\sxmlns="[^"]+"', '', requests.get(url, timeout=10).text, count=1)
-        for n in ET.fromstring(xml).iter('Notam'):
+        resp = requests.get(url, timeout=10)
+        resp.raise_for_status()
+        xml = re.sub(r'\sxmlns="[^"]+"', "", resp.text, count=1)
+        for n in ET.fromstring(xml).iter("Notam"):
             raw_t = "".join(n.itertext())
             c = re.search(r"(\d{4})([NS])\s*(\d{5})([EW])", raw_t)
             if c:
-                la, lo = int(c.group(1)[:2])+(int(c.group(1)[2:])/60), (int(c.group(3)[:3])+(int(c.group(3)[3:])/60))*(-1 if c.group(4)=='W' else 1)
-                dist_val = sqrt(((la-plat)*111)**2 + ((lo-plon)*65)**2)
+                la = int(c.group(1)[:2]) + (int(c.group(1)[2:]) / 60)
+                lo = (int(c.group(3)[:3]) + (int(c.group(3)[3:]) / 60)) * (-1 if c.group(4) == "W" else 1)
+                dist_val = sqrt(((la - plat) * 111) ** 2 + ((lo - plon) * 65) ** 2)
                 if dist_val <= d_limit:
-                    nid = n.find('Number').text
-                    raw_times = re.findall(r"\b(26\d{8})\b", raw_t)
+                    num_el = n.find("Number")
+                    if num_el is None or not num_el.text:
+                        continue
+                    nid = num_el.text.strip()
+                    raw_times = re.findall(time_pattern, raw_t)
                     st_str = f"{raw_times[0][4:6]}{raw_times[0][2:4]} {raw_times[0][6:10]}" if raw_times else "0000"
-                    en_str = f"{raw_times[1][4:6]}{raw_times[1][2:4]} {raw_times[1][6:10]}" if len(raw_times)>1 else ""
-                    st_dt = datetime.strptime(raw_times[0], "%y%m%d%H%M") if raw_times else datetime.now()
-                    en_dt = datetime.strptime(raw_times[1], "%y%m%d%H%M") if len(raw_times)>1 else st_dt
-                    stat = "ACTIVE" if st_dt <= datetime.now() <= en_dt else "PEND"
-                    found[nid] = {'dist':round(dist_val,1), 'status':stat, 'time':f"{st_str} ... {en_str}", 'body':" ".join(raw_t.split())}
-        return found
-    except: return {}
+                    en_str = f"{raw_times[1][4:6]}{raw_times[1][2:4]} {raw_times[1][6:10]}" if len(raw_times) > 1 else ""
+                    st_dt = datetime.strptime(raw_times[0], "%y%m%d%H%M") if raw_times else now_dt
+                    en_dt = datetime.strptime(raw_times[1], "%y%m%d%H%M") if len(raw_times) > 1 else st_dt
+                    stat = "ACTIVE" if st_dt <= now_dt <= en_dt else "PEND"
+                    found[nid] = {
+                        "dist": round(dist_val, 1),
+                        "status": stat,
+                        "time": f"{st_str} ... {en_str}",
+                        "body": " ".join(raw_t.split()),
+                    }
+        return found, None
+    except requests.RequestException as exc:
+        return {}, f"PIB FETCH FAILED ({exc.__class__.__name__})"
+    except ET.ParseError:
+        return {}, "PIB XML PARSE ERROR"
+    except Exception as exc:
+        return {}, f"SCAN ERROR ({exc.__class__.__name__})"
+
 
 plat, plon, loc_label, dist_km = None, None, "NONE", 8.0
 while True:
-    os.system('clear')
+    clear_screen()
     if plat is None:
         cmd = input("\n > (P)CODE (D)IST (E)XIT : ").upper().strip()
     else:
@@ -153,28 +301,52 @@ while True:
         timestamp = now.strftime("%d%m %H%M")
         print(f"\n NOTAM DATA RETRIEVED ASAT {timestamp} LT")
         print(f"\n CENTERED : {loc_label} // WITHIN : {dist_km} KM")
-        print(f"\n ID   //  DIST  //  DATE TIME  //  STAT")
+        print("\n ID   //  DIST  //  DATE TIME  //  STAT")
         print()
-        data = run_scan(plat, plon, dist_km)
-        for nid, info in sorted(data.items(), key=lambda x: x[1]['dist']):
-            display_time = info['time'][:9]
-            display_stat = "LIVE" if info['status'] == "ACTIVE" else "PEND"
-            print(f" {nid.ljust(6)}   {str(info['dist']).ljust(4)}      {display_time.ljust(12)}   {display_stat}")
+        data, scan_err = run_scan(plat, plon, dist_km)
+        if scan_err:
+            print(f" > [!] {scan_err}")
+        elif not data:
+            print(" > NO NOTAMS IN RADIUS.")
+        else:
+            for nid, info in sorted(data.items(), key=lambda x: x[1]["dist"]):
+                display_time = info["time"][:9]
+                display_stat = "LIVE" if info["status"] == "ACTIVE" else "PEND"
+                print(f" {nid.ljust(6)}   {str(info['dist']).ljust(4)}      {display_time.ljust(12)}   {display_stat}")
         cmd = input("\n > (P)CODE (D)IST (E)XIT or ID : ").upper().strip()
 
-
-    if cmd == 'E': 
-        os.system('clear')
+    if cmd == "E":
+        clear_screen()
         break
-    elif cmd == 'P':
+    elif cmd == "P":
         pc = input("\n > PCODE : ").upper().strip()
-        r = requests.get(f"https://api.postcodes.io/postcodes/{pc.replace(' ','')}")
-        if r.status_code == 200:
-            res = r.json()['result']
-            plat, plon, loc_label = res['latitude'], res['longitude'], pc.upper()
-    elif cmd == 'D': 
-        try: dist_km = float(input("\n > DIST : ") or 8.0)
-        except: pass
+        if not pc:
+            input("\n > [!] EMPTY POSTCODE ... PRESS [ ENTER ] ")
+            continue
+        try:
+            r = requests.get(f"https://api.postcodes.io/postcodes/{pc.replace(' ', '')}", timeout=10)
+            if r.status_code == 200:
+                res = r.json().get("result") or {}
+                if "latitude" in res and "longitude" in res:
+                    plat, plon, loc_label = res["latitude"], res["longitude"], pc.upper()
+                else:
+                    input("\n > [!] POSTCODE MISSING COORDS ... PRESS [ ENTER ] ")
+            elif r.status_code == 404:
+                input(f"\n > [!] POSTCODE '{pc}' NOT FOUND ... PRESS [ ENTER ] ")
+            else:
+                input(f"\n > [!] POSTCODE LOOKUP FAILED (HTTP {r.status_code}) ... PRESS [ ENTER ] ")
+        except requests.RequestException as exc:
+            input(f"\n > [!] POSTCODE REQUEST ERROR ({exc.__class__.__name__}) ... PRESS [ ENTER ] ")
+    elif cmd == "D":
+        raw_d = input("\n > DIST : ").strip()
+        try:
+            val = float(raw_d) if raw_d else 8.0
+            if val <= 0:
+                input("\n > [!] DIST MUST BE GREATER THAN 0 ... PRESS [ ENTER ] ")
+            else:
+                dist_km = val
+        except ValueError:
+            input("\n > [!] INVALID DISTANCE ... PRESS [ ENTER ] ")
     elif plat is not None:
         target = cmd.strip()
         found_id = None
@@ -184,8 +356,8 @@ while True:
                 break
         if found_id:
             res = show_summary_view(data[found_id], found_id)
-            if res == 'E':
-                os.system('clear')
+            if res == "E":
+                clear_screen()
                 break
         elif target:
             input(f"\n > [!] {target} NOT FOUND ... PRESS [ ENTER ] ")
