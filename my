@@ -1,0 +1,204 @@
+import json
+import math
+import os
+import sys
+from pathlib import Path
+
+JSON_PATH = Path("skkkkkkt.json")
+
+
+def clear_screen():
+    os.system("cls" if os.name == "nt" else "clear")
+
+
+def haversine_km(lat1, lon1, lat2, lon2):
+    r_km = 6371.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r_km * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def load_airfields(path: Path):
+    if not path.exists():
+        return None, f"File not found: {path}"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        records = data.get("airfields", data) if isinstance(data, dict) else data
+        if not isinstance(records, list):
+            return None, "Invalid JSON structure: expected list or 'airfields' list."
+        return records, None
+    except Exception as exc:
+        return None, f"Failed to read JSON: {exc}"
+
+
+def format_record(rec: dict, dist_km: float | None = None) -> list[str]:
+    codes = rec.get("codes") or {}
+    region = rec.get("region") or {}
+    coords = rec.get("coordinates") or {}
+
+    icao = codes.get("icao") or "-"
+    iata = codes.get("iata") or "-"
+    gps = codes.get("gps") or "-"
+    local = codes.get("local") or "-"
+    ident = rec.get("ident") or "-"
+
+    iso_reg = region.get("iso_region") or "-"
+    nation = region.get("constituent_country")
+    reg_str = f"{iso_reg} ({nation})" if nation else iso_reg
+    muni = region.get("municipality") or "-"
+
+    lat = coords.get("latitude_deg")
+    lon = coords.get("longitude_deg")
+    coord_str = f"{lat:.5f}, {lon:.5f}" if isinstance(lat, (int, float)) and isinstance(lon, (int, float)) else "-, -"
+
+    sched = "YES" if rec.get("scheduled_service") else "NO"
+    lines = [
+        f"{rec.get('name') or 'Unknown'} [ID: {rec.get('id') or '-'} | IDENT: {ident}]",
+        f"ICAO: {icao} | IATA: {iata} | GPS: {gps} | LOCAL: {local}",
+        f"TYPE: {rec.get('type') or '-'} | SCHED: {sched} | REGION: {reg_str} | MUNI: {muni}",
+        f"COORDS: {coord_str}",
+    ]
+    if dist_km is not None:
+        dist_mi = dist_km * 0.621371
+        lines.append(f"DISTANCE: {dist_km:.1f} km ({dist_mi:.1f} mi)")
+    return lines
+
+
+def search_by_code(records: list[dict], query: str) -> list[dict]:
+    q = query.strip().upper()
+    if not q:
+        return []
+    matches = []
+    for rec in records:
+        codes = rec.get("codes") or {}
+        candidates = [
+            rec.get("ident"),
+            codes.get("icao"),
+            codes.get("iata"),
+            codes.get("gps"),
+            codes.get("local"),
+        ]
+        if any(c and q in str(c).upper() for c in candidates):
+            matches.append(rec)
+    return matches
+
+
+def search_by_name(records: list[dict], query: str) -> list[dict]:
+    q = query.strip().lower()
+    if not q:
+        return []
+    return [
+        rec for rec in records
+        if q in str(rec.get("name") or "").lower()
+        or q in str((rec.get("region") or {}).get("municipality") or "").lower()
+    ]
+
+
+def search_by_region(records: list[dict], query: str) -> list[dict]:
+    q = query.strip().lower()
+    if not q:
+        return []
+    matches = []
+    for rec in records:
+        region = rec.get("region") or {}
+        haystack = " ".join(
+            str(x) for x in [
+                region.get("iso_country"),
+                region.get("iso_region"),
+                region.get("constituent_country"),
+                region.get("municipality"),
+            ] if x
+        ).lower()
+        if q in haystack:
+            matches.append(rec)
+    return matches
+
+
+def search_by_coords(records: list[dict], lat: float, lon: float, radius_km: float | None = None):
+    results = []
+    for rec in records:
+        coords = rec.get("coordinates") or {}
+        rlat = coords.get("latitude_deg")
+        rlon = coords.get("longitude_deg")
+        if isinstance(rlat, (int, float)) and isinstance(rlon, (int, float)):
+            dist = haversine_km(lat, lon, float(rlat), float(rlon))
+            if radius_km is None or dist <= radius_km:
+                results.append((rec, dist))
+    results.sort(key=lambda pair: pair[1])
+    return results
+
+
+def display_results(items, max_show: int = 15):
+    if not items:
+        print("\n  > NO MATCHES FOUND.")
+        return
+
+    total = len(items)
+    shown = items[:max_show]
+    print(f"\n  > MATCHES: {total} (SHOWING {len(shown)})\n")
+    for idx, entry in enumerate(shown, start=1):
+        if isinstance(entry, tuple):
+            rec, dist = entry
+            lines = format_record(rec, dist_km=dist)
+        else:
+            lines = format_record(entry)
+        print(f"  [{idx:02d}] {lines[0]}")
+        for sub in lines[1:]:
+            print(f"       {sub}")
+        print("")
+
+
+def main():
+    records, err = load_airfields(JSON_PATH)
+    if err:
+        clear_screen()
+        print(f"\n  !! {err} !!")
+        sys.exit(1)
+
+    while True:
+        clear_screen()
+        print("")
+        print("  > UK AIRFIELDS JSON PARSER")
+        print(f"  > LOADED : {len(records)} RECORDS ({JSON_PATH})")
+        print("")
+        mode = input("  > (C)ODE  (N)AME  (R)EGION  (G)EO/COORDS  (E)XIT : ").upper().strip()
+
+        if mode == "E":
+            clear_screen()
+            sys.exit(0)
+
+        if mode == "C":
+            print("")
+            q = input("  > ICAO / IDENT / IATA / GPS / LOCAL : ").strip()
+            display_results(search_by_code(records, q))
+        elif mode == "N":
+            print("")
+            q = input("  > NAME OR MUNICIPALITY : ").strip()
+            display_results(search_by_name(records, q))
+        elif mode == "R":
+            print("")
+            q = input("  > REGION (EG GB-NIR, ENGLAND, SCOTLAND, WALES) : ").strip()
+            display_results(search_by_region(records, q))
+        elif mode == "G":
+            print("")
+            lat_in = input("  > LATITUDE (DEG)  : ").strip()
+            lon_in = input("  > LONGITUDE (DEG) : ").strip()
+            rad_in = input("  > MAX RADIUS KM (BLANK = TOP 15 CLOSEST) : ").strip()
+            try:
+                lat = float(lat_in)
+                lon = float(lon_in)
+                radius = float(rad_in) if rad_in else None
+                display_results(search_by_coords(records, lat, lon, radius))
+            except ValueError:
+                print("\n  !! INVALID COORDINATES OR RADIUS !!")
+        else:
+            continue
+
+        input("  > PRESS ENTER TO CONTINUE...")
+
+
+if __name__ == "__main__":
+    main()

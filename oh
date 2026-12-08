@@ -1,0 +1,154 @@
+import csv
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import Request, urlopen
+
+SOURCE_URL = "https://davidmegginson.github.io/ourairports-data/airports.csv"
+CSV_PATH = Path("brrrrrrt.csv")
+JSON_PATH = Path("skkkkkkt.json")
+
+REGION_TO_NATION = {
+    "GB-ENG": "England",
+    "GB-SCT": "Scotland",
+    "GB-WLS": "Wales",
+    "GB-NIR": "Northern Ireland",
+}
+
+
+def download_csv(url: str, dest: Path, force: bool = False) -> Path:
+    if dest.exists() and not force:
+        return dest
+
+    req = Request(url, headers={"User-Agent": "RST-Airfield-Builder/1.0"})
+    try:
+        with urlopen(req, timeout=30) as response:
+            dest.write_bytes(response.read())
+    except URLError as exc:
+        raise RuntimeError(f"Failed to download {url}: {exc}") from exc
+
+    return dest
+
+
+def clean_str(val: str | None) -> str | None:
+    if val is None:
+        return None
+    s = val.strip()
+    return s if s else None
+
+
+def parse_float(val: str | None) -> float | None:
+    s = clean_str(val)
+    if s is None:
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def parse_int(val: str | None) -> int | None:
+    s = clean_str(val)
+    if s is None:
+        return None
+    try:
+        return int(round(float(s)))
+    except ValueError:
+        return None
+
+
+def build_uk_airfields(csv_path: Path) -> list[dict]:
+    airfields: list[dict] = []
+
+    with csv_path.open("r", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            country = (clean_str(row.get("iso_country")) or "").upper()
+            if country != "GB":
+                continue
+
+            iso_region = clean_str(row.get("iso_region"))
+            nation = REGION_TO_NATION.get(iso_region or "", "United Kingdom")
+
+            ident = clean_str(row.get("ident"))
+            gps_code = clean_str(row.get("gps_code"))
+            iata_code = clean_str(row.get("iata_code"))
+            local_code = clean_str(row.get("local_code"))
+
+            # Prefer explicit 4-letter ICAO if present in ident or gps_code
+            icao_code = None
+            for candidate in (ident, gps_code):
+                if candidate and len(candidate) == 4 and candidate.isalnum():
+                    icao_code = candidate.upper()
+                    break
+
+            elev_ft = parse_int(row.get("elevation_ft"))
+            elev_m = round(elev_ft * 0.3048) if elev_ft is not None else None
+
+            lat = parse_float(row.get("latitude_deg"))
+            lon = parse_float(row.get("longitude_deg"))
+
+            scheduled_raw = (clean_str(row.get("scheduled_service")) or "").lower()
+            scheduled_service = scheduled_raw in {"yes", "true", "1"}
+
+            airfields.append(
+                {
+                    "id": clean_str(row.get("id")),
+                    "ident": ident,
+                    "codes": {
+                        "icao": icao_code,
+                        "iata": iata_code,
+                        "gps": gps_code,
+                        "local": local_code,
+                    },
+                    "name": clean_str(row.get("name")),
+                    "type": clean_str(row.get("type")),
+                    "scheduled_service": scheduled_service,
+                    "region": {
+                        "iso_country": country,
+                        "iso_region": iso_region,
+                        "constituent_country": nation,
+                        "municipality": clean_str(row.get("municipality")),
+                    },
+                    "elevation": {
+                        "feet": elev_ft,
+                        "meters": elev_m,
+                    },
+                    "coordinates": {
+                        "latitude_deg": lat,
+                        "longitude_deg": lon,
+                    },
+                }
+            )
+
+    # Sort deterministically by ident/name
+    airfields.sort(key=lambda item: (item["ident"] or "", item["name"] or ""))
+    return airfields
+
+
+def main() -> None:
+    force_download = os.getenv("FORCE_DOWNLOAD", "").strip() in {"1", "true", "yes"}
+    download_csv(SOURCE_URL, CSV_PATH, force=force_download)
+
+    airfields = build_uk_airfields(CSV_PATH)
+
+    payload = {
+        "metadata": {
+            "source": "OurAirports (airports.csv)",
+            "source_url": SOURCE_URL,
+            "local_csv": str(CSV_PATH),
+            "country_filter": "GB",
+            "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "record_count": len(airfields),
+        },
+        "airfields": airfields,
+    }
+
+    JSON_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print(f"Saved {len(airfields)} UK airfields to {JSON_PATH}")
+
+
+if __name__ == "__main__":
+    main()
